@@ -526,18 +526,22 @@ class MainWindow(QMainWindow):
         
         layout.addWidget(QLabel("起点 X:"), 0, 0)
         self.line_x1_input = QDoubleSpinBox()
+        self.line_x1_input.setRange(PLOT_X_MIN, PLOT_X_MAX)
         layout.addWidget(self.line_x1_input, 0, 1)
         
         layout.addWidget(QLabel("终点 X:"), 0, 2)
         self.line_x2_input = QDoubleSpinBox()
+        self.line_x2_input.setRange(PLOT_X_MIN, PLOT_X_MAX)
         layout.addWidget(self.line_x2_input, 0, 3)
         
         layout.addWidget(QLabel("起点 Y:"), 1, 0)
         self.line_y1_input = QDoubleSpinBox()
+        self.line_y1_input.setRange(PLOT_Y_MIN, PLOT_Y_MAX)
         layout.addWidget(self.line_y1_input, 1, 1)
         
         layout.addWidget(QLabel("终点 Y:"), 1, 2)
         self.line_y2_input = QDoubleSpinBox()
+        self.line_y2_input.setRange(PLOT_Y_MIN, PLOT_Y_MAX)
         layout.addWidget(self.line_y2_input, 1, 3)
         
         layout.addWidget(QLabel("速度:"), 2, 0)
@@ -560,10 +564,12 @@ class MainWindow(QMainWindow):
         
         layout.addWidget(QLabel("圆心 X:"), 0, 0)
         self.arc_xc_input = QDoubleSpinBox()
+        self.arc_xc_input.setRange(PLOT_X_MIN, PLOT_X_MAX)
         layout.addWidget(self.arc_xc_input, 0, 1)
         
         layout.addWidget(QLabel("圆心 Y:"), 0, 2)
         self.arc_yc_input = QDoubleSpinBox()
+        self.arc_yc_input.setRange(PLOT_Y_MIN, PLOT_Y_MAX)
         layout.addWidget(self.arc_yc_input, 0, 3)
         
         layout.addWidget(QLabel("半径:"), 1, 0)
