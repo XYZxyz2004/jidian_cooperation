@@ -1,0 +1,9 @@
+=== 06_finnalsystem 五模式上位机全链路自检报告 ===
+PASS: BWT901CL 双协议(11B 0x51~59 + 20B 0x55 0x61)粘包重同步与四元数软件归零全部通过
+PASS: 下位机全协议驱动 (0x01~0x0C / 0xF0~0xF2 字节对齐、抗噪重同步) 与双层电子围栏验证通过
+PASS: 三类核心手势（静置归零 / 摇晃急停 / 旋腕切模式）状态机验证通过
+PASS: 模式一（体感无级调速/S型限幅）与模式二（0.5mm定步长脉冲/主轴防串扰/局部零点）验证通过
+PASS: 模式三（示教录制/滤波/SQLite+CSV存取/2.0x反向再现, RMSE=0.866mm）验证通过
+PASS: 模式四（多图元识别/B样条平滑/双半圆自动绘制）与模式五（7类预设库/G代码解析/单步连续执行）全部通过
+PASS: PySide6 主界面无头集成测试与五种模式预览截图全部生成 (F:\SR\code\cooperation_jidian\Firmware_Example\06_finnalsystem\outputs\screenshots)
+全部 7/7 组验证套件 100% 通过！
