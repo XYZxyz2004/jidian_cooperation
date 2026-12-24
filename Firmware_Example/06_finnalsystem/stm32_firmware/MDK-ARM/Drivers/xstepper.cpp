@@ -91,6 +91,11 @@ namespace xstepper
   void Stepper::SetMode(StepperMode_t mode)
   {
     uint32_t pm = EnterIrqCritical();
+    // A timer interrupt between mode change and first target must not
+    // resurrect a stale position target from a previous homing/velocity phase.
+    if (mode == STEPPER_MODE_POSITION && this->mode != STEPPER_MODE_POSITION)
+      this->step_target_angle = this->step_current_angle;
+    if (mode != STEPPER_MODE_VELOCITY) this->velocity_bounded = false;
     this->mode = mode;
     if (mode == STEPPER_MODE_IDLE)
     {
@@ -114,6 +119,7 @@ namespace xstepper
     this->step_target_velocity = 0;
     this->step_current_velocity = 0;
     this->step_target_angle = this->step_current_angle;
+    this->velocity_bounded = false;
     this->acc_remainder = 0;
     this->last_step_dir = 0;
     this->SetPWM(0);
@@ -125,9 +131,14 @@ namespace xstepper
     ExitIrqCritical(pm);
   }
 
+  int64_t Stepper::AngleToStep(float angle) const
+  {
+    return (int64_t)llroundf(angle * this->step_division / this->step_angle);
+  }
+
   void Stepper::SetTargetAngle(float target_angle_f)
   {
-    int64_t target_step = (int64_t)llroundf(target_angle_f * this->step_division / this->step_angle);
+    int64_t target_step = AngleToStep(target_angle_f);
     uint32_t pm = EnterIrqCritical();
     this->step_target_angle = target_step;
     this->step_position_target_velocity = this->step_max_vel;
@@ -136,7 +147,7 @@ namespace xstepper
 
   void Stepper::SetTargetAngleWithVel(float target_angle_f, float target_velocity_f)
   {
-    int64_t target_step = (int64_t)llroundf(target_angle_f * this->step_division / this->step_angle);
+    int64_t target_step = AngleToStep(target_angle_f);
     float raw_vel = fabsf(target_velocity_f * this->step_division / this->step_angle);
     int32_t step_vel = (int32_t)lroundf(raw_vel);
     if (step_vel > this->step_max_vel)
@@ -154,11 +165,13 @@ namespace xstepper
     ExitIrqCritical(pm);
   }
 
-  void Stepper::SetTargetVelocity(float target_velocity_f)
+  void Stepper::SetTargetVelocity(float target_velocity_f, const int64_t *stop_step)
   {
     int32_t step_velocity = (int32_t)lroundf(target_velocity_f * this->step_division / this->step_angle);
     int32_t clamped = ClampStepVel(step_velocity, this->step_max_vel);
     uint32_t pm = EnterIrqCritical();
+    this->velocity_bounded = stop_step != nullptr;
+    if (stop_step) this->velocity_stop_step = *stop_step;
     this->step_target_velocity = clamped;
     ExitIrqCritical(pm);
   }
@@ -168,6 +181,7 @@ namespace xstepper
     int32_t step_velocity = (int32_t)lroundf(target_velocity_f * this->step_division / this->step_angle);
     int32_t clamped = ClampStepVel(step_velocity, this->step_max_vel);
     uint32_t pm = EnterIrqCritical();
+    this->velocity_bounded = false;
     this->step_target_velocity = clamped;
     this->step_current_velocity = clamped;
     this->acc_remainder = 0;
@@ -181,7 +195,7 @@ namespace xstepper
 
   void Stepper::SetAngle(float angle_f)
   {
-    int64_t step_now = (int64_t)llroundf(angle_f * this->step_division / this->step_angle);
+    int64_t step_now = AngleToStep(angle_f);
     uint32_t pm = EnterIrqCritical();
     this->step_current_angle = step_now;
     ExitIrqCritical(pm);
@@ -198,6 +212,17 @@ namespace xstepper
   int32_t Stepper::GetCurrentStepVelocity(void) const
   {
     return this->step_current_velocity;
+  }
+
+  bool Stepper::AtRest(void) const
+  {
+    // 写入新目标后的首个定时器中断之前，当前速度仍为零，但可能有待发脉冲。
+    uint32_t pm = EnterIrqCritical();
+    const bool stopped = !is_running && step_current_velocity == 0 &&
+        (mode == STEPPER_MODE_POSITION ? step_current_angle == step_target_angle
+                                       : step_target_velocity == 0);
+    ExitIrqCritical(pm);
+    return stopped;
   }
 
   void Stepper::SetPWM(uint32_t pwm_freq)
@@ -381,6 +406,14 @@ namespace xstepper
         this->OutputStepVelocity(0);
         break;
       case STEPPER_MODE_VELOCITY:
+        // 速度寻零时在定时器内截停本轴，避免等待下一次平台调度时继续发脉冲。
+        if (velocity_bounded &&
+            ((step_target_velocity > 0 && step_current_angle >= velocity_stop_step) ||
+             (step_target_velocity < 0 && step_current_angle <= velocity_stop_step)))
+        {
+          SetVelocityHard(0.0f);
+          break;
+        }
         this->OutputStepVelocity(this->VelocityLoop());
         break;
       case STEPPER_MODE_POSITION:

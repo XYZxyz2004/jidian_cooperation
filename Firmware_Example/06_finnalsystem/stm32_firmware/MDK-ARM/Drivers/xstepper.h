@@ -69,7 +69,8 @@ namespace xstepper
     void SetMode(StepperMode_t mode);
 
     /* 速度与位置指令接口 */
-    void SetTargetVelocity(float target_velocity_f);
+    // stop_step 为回零速度段的绝对脉冲边界，调用时复制。普通速度控制不设边界。
+    void SetTargetVelocity(float target_velocity_f, const int64_t *stop_step = nullptr);
     void SetVelocityHard(float target_velocity_f);
     void SetTargetAngle(float target_angle_f);
     void SetTargetAngleWithVel(float target_angle_f, float target_velocity_f);
@@ -77,13 +78,17 @@ namespace xstepper
     void StopImmediate(bool disable_driver = false);
 
     /* 中断安全状态查询 */
+    int64_t AngleToStep(float angle) const;
     int64_t GetCurrentStep(void) const;
     int32_t GetCurrentStepVelocity(void) const;
+    bool AtRest(void) const;
 
     /* 控制回路（定时器更新中断中调用） */
     void ControlLoop(void);
 
   private:
+    volatile bool velocity_bounded = false;
+    volatile int64_t velocity_stop_step = 0;
     volatile int32_t step_position_target_velocity = 0;
     volatile int8_t last_step_dir = 0; // 记录上一拍已输出脉冲的逻辑方向（+1/-1/0），防止零速误计步
     uint32_t acc_remainder = 0;        // 加速度整数除法余数累加器，消除低加速度/高频归零卡死

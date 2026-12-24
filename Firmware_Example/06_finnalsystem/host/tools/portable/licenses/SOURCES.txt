@@ -1,0 +1,15 @@
+Qt, PySide6 and Shiboken6 are distributed as unmodified shared libraries
+under the GNU Lesser General Public License, version 3. See LGPL-3.0-only.txt
+and GPL-3.0-only.txt. The shared libraries can be replaced by compatible
+versions in _internal. Source repositories for this build (tag v{pyside}) are
+https://code.qt.io/cgit/qt/qtbase.git/
+https://code.qt.io/cgit/qt/qtsvg.git/
+https://code.qt.io/cgit/qt/qtimageformats.git/
+https://code.qt.io/cgit/pyside/pyside-setup.git/
+
+Python {python}  https://www.python.org/       Python.txt
+NumPy {numpy}    https://numpy.org/            numpy/LICENSE.txt (includes OpenBLAS)
+pySerial 3.5     https://github.com/pyserial/pyserial/tree/v3.5
+PyInstaller {pyinstaller}  https://pyinstaller.org/    PyInstaller.txt
+Lucide           https://lucide.dev/           ../host_app/ink/icons/LICENSE
+Ink              Apache License 2.0            ../host_app/ink/LICENSE

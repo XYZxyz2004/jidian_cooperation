@@ -99,6 +99,7 @@ uint8_t UserTxBufferFS[APP_TX_DATA_SIZE];
 /* USER CODE BEGIN PRIVATE_VARIABLES */
 typedef struct
 {
+  uint32_t generation;
   uint16_t len;
   uint8_t data[USB_CDC_RX_PACKET_MAX];
 } usb_cdc_rx_packet_t;
@@ -285,6 +286,7 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
   }
   else
   {
+    s_usb_rx_queue[write_idx].generation = usb_link_generation();
     s_usb_rx_queue[write_idx].len = (uint16_t)(*Len);
     memcpy(s_usb_rx_queue[write_idx].data, Buf, *Len);
     __DMB();
@@ -318,6 +320,9 @@ uint8_t CDC_Transmit_FS(uint8_t* Buf, uint16_t Len)
   uint8_t result = USBD_OK;
   /* USER CODE BEGIN 7 */
   USBD_CDC_HandleTypeDef *hcdc = (USBD_CDC_HandleTypeDef*)hUsbDeviceFS.pClassData;
+  if (hcdc == NULL) {
+    return USBD_FAIL; /* USB disconnected while an ACK was being retried. */
+  }
   if (hcdc->TxState != 0){
     return USBD_BUSY;
   }
@@ -351,12 +356,12 @@ static int8_t CDC_TransmitCplt_FS(uint8_t *Buf, uint32_t *Len, uint8_t epnum)
 }
 
 /* USER CODE BEGIN PRIVATE_FUNCTIONS_IMPLEMENTATION */
-uint8_t USB_CDC_RxPop(uint8_t *buf, uint32_t buf_size, uint32_t *len)
+uint8_t USB_CDC_RxPop(uint8_t *buf, uint32_t buf_size, uint32_t *len, uint32_t *generation)
 {
   uint8_t read_idx;
   uint32_t copy_len;
 
-  if ((buf == NULL) || (len == NULL) || (buf_size == 0U))
+  if ((buf == NULL) || (len == NULL) || (generation == NULL) || (buf_size == 0U))
   {
     return 0U;
   }
@@ -367,6 +372,8 @@ uint8_t USB_CDC_RxPop(uint8_t *buf, uint32_t buf_size, uint32_t *len)
   }
 
   read_idx = s_usb_rx_read_idx;
+  __DMB();
+  *generation = s_usb_rx_queue[read_idx].generation;
   copy_len = s_usb_rx_queue[read_idx].len;
   if (copy_len > buf_size)
   {

@@ -2,7 +2,7 @@
   ******************************************************************************
   * @file           : my_rtos.cpp
   * @author         : Xiang Guo (Upgraded for 06_finnalsystem)
-  * @brief          : FreeRTOS 任务调度、互斥保护、USB 帧解析与本地按键安全兜底
+  * @brief          : FreeRTOS 任务调度、互斥保护、USB 帧解析与断线停机
   ******************************************************************************
   */
 
@@ -76,6 +76,34 @@ void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
 
 /* ------------------------------ Tasks ------------------------------ */
 
+/* STM32F407 的 RNG 与 J18 共用 PLLQ 的 48 MHz 时钟。只在启动时运行，
+ * 避免用每次复位都可能相同的 tick 或芯片序列号表示启动会话。 */
+static uint32_t BootSession()
+{
+  __HAL_RCC_RNG_CLK_ENABLE();
+  uint32_t session = 0U;
+  for (unsigned attempt = 0; attempt < 3U && session == 0U; ++attempt)
+  {
+    __HAL_RCC_RNG_FORCE_RESET();
+    __HAL_RCC_RNG_RELEASE_RESET();
+    RNG->CR = RNG_CR_RNGEN;
+    const uint32_t start = HAL_GetTick();
+    while (HAL_GetTick() - start < 10U)
+    {
+      const uint32_t status = RNG->SR;
+      if (status & (RNG_SR_CECS | RNG_SR_SECS | RNG_SR_CEIS | RNG_SR_SEIS)) break;
+      if (status & RNG_SR_DRDY)
+      {
+        session = RNG->DR;
+        break;
+      }
+    }
+    RNG->CR = 0U;
+  }
+  __HAL_RCC_RNG_CLK_DISABLE();
+  return session;
+}
+
 void StartDefaultTask(void *argument)
 {
   (void)argument;
@@ -87,16 +115,27 @@ void StartDefaultTask(void *argument)
     0U
   };
   s_platformMutex = osMutexNew(&mutex_attr);
-
-  MX_USB_DEVICE_Init();
+  if (s_platformMutex == NULL)
+  {
+    Error_Handler();
+    return;
+  }
 
   /* 解除原 10mm/s 限速，对齐上位机 60mm/s 运动规划；X/Y 物理正方向取 -1 以匹配实机下限位回零方向 */
   g_xyPlatform.MotionConfig(-1, -1, 60.0f, 500.0f);
   g_xyPlatform.x->SetMode(x_linear_module::MODULE_MODE_IDLE);
   g_xyPlatform.y->SetMode(x_linear_module::MODULE_MODE_IDLE);
 
+  /* 先建立启动会话并确保双轴停止，再开放 USB。 */
+  const uint32_t session = BootSession();
+  if (session == 0U)
+  {
+    Error_Handler();
+    return;
+  }
+  usb_set_boot_session(session);
+  MX_USB_DEVICE_Init();
   osThreadResume(debugTaskHandle);
-  osThreadResume(keyScanTaskHandle);
   osThreadSuspend(defaultTaskHandle);
 
   for (;;)
@@ -111,9 +150,10 @@ void StartDebugTask(void *argument)
 
   for (;;)
   {
-    if (s_platformMutex != NULL)
+    if (s_platformMutex == NULL || osMutexAcquire(s_platformMutex, osWaitForever) != osOK)
     {
-      (void)osMutexAcquire(s_platformMutex, osWaitForever);
+      osDelay(1);
+      continue;
     }
 
     /* USB 拔线/去初始化安全急停兜底 */
@@ -122,45 +162,21 @@ void StartDebugTask(void *argument)
       g_xyPlatform.HandleUsbDisconnect();
     }
 
-    /* 恢复板载实体按键本地安全控制：KEY1=回零, KEY2=清故障, KEY4=本地急停 */
-    if (g_key[3].released())
-    {
-      g_xyPlatform.Stop();
-    }
-    else if (g_key[0].released())
-    {
-      (void)g_xyPlatform.FindHome();
-    }
-    else if (g_key[1].released())
-    {
-      (void)g_xyPlatform.ClearError();
-    }
-
-    /* 1ms 周期运动控制、限位消抖、两段回零、速度看门狗与轨迹队列推进 */
+    /* 1ms 周期运动控制、限位消抖、两段回零、路径停滞保护与轨迹队列推进 */
     s_limitExtiLatch = 0U;
     g_xyPlatform.ControlLoop(HAL_GetTick());
 
-    if (s_platformMutex != NULL)
-    {
-      (void)osMutexRelease(s_platformMutex);
-    }
+    (void)osMutexRelease(s_platformMutex);
 
     osDelay(1);
   }
 }
 
+/* CubeMX emits an extern for this entry point. No key input is sampled. */
 void StartKeyScanTask(void *argument)
 {
   (void)argument;
-
-  for (;;)
-  {
-    for (uint8_t i = 0U; i < 4U; ++i)
-    {
-      g_key[i].update();
-    }
-    osDelay(50);
-  }
+  osThreadExit();
 }
 
 void StartUsbRxTask(void *argument)
@@ -170,17 +186,26 @@ void StartUsbRxTask(void *argument)
   uint8_t cmd = 0U;
   uint8_t *data = nullptr;
   uint8_t data_len = 0U;
-  uint8_t packet_buf[64];
+  /* 只有一个 USB RX 任务。接收缓冲区放入 BSS，给路径预检调用链留出栈空间。 */
+  static uint8_t packet_buf[64];
   uint32_t packet_len = 0U;
-  uint8_t stream_buf[512];
+  static uint8_t stream_buf[512];
   uint16_t stream_len = 0U;
+  uint32_t packet_generation = 0U, stream_generation = 0U;
 
   for (;;)
   {
     (void)osThreadFlagsWait(USB_RX_THREAD_FLAG_DATA, osFlagsWaitAny, osWaitForever);
 
-    while (USB_CDC_RxPop(packet_buf, sizeof(packet_buf), &packet_len))
+    while (USB_CDC_RxPop(packet_buf, sizeof(packet_buf), &packet_len, &packet_generation))
     {
+      /* 不拼接两次连接的半帧，也不消费断开前已排队的旧控制请求。 */
+      if (packet_generation != usb_link_generation()) continue;
+      if (stream_generation != packet_generation)
+      {
+        stream_generation = packet_generation;
+        stream_len = 0U;
+      }
       if ((stream_len + packet_len) > sizeof(stream_buf))
       {
         stream_len = 0U;
@@ -190,52 +215,33 @@ void StartUsbRxTask(void *argument)
       stream_len += (uint16_t)packet_len;
 
       uint16_t parse_pos = 0U;
-      while ((stream_len >= parse_pos) && ((uint16_t)(stream_len - parse_pos) >= 5U))
+      while (parse_pos < stream_len)
       {
-        if (stream_buf[parse_pos] != FRAME_HEADER)
-        {
-          parse_pos++;
-          continue;
-        }
-
-        /* 限制最大合法数据长度，防止噪声 0xAA + 超大 LEN 阻塞解析流 */
-        uint8_t raw_len = stream_buf[parse_pos + 2U];
-        if (raw_len > USB_FRAME_MAX_DATA_LEN)
-        {
-          parse_pos++;
-          continue;
-        }
-
-        uint16_t frame_len = (uint16_t)raw_len + 5U;
-        if ((stream_len - parse_pos) < frame_len)
+        const uint16_t consumed = usb_stream_step(&stream_buf[parse_pos], stream_len - parse_pos,
+                                                  &cmd, &data, &data_len);
+        if (consumed == 0U)
         {
           break;
         }
-
-        if (stream_buf[parse_pos + frame_len - 1U] == FRAME_TAIL)
+        parse_pos += consumed;
+        if (data == nullptr)
         {
-          if (usb_parse_command(&stream_buf[parse_pos], frame_len, &cmd, &data, &data_len))
-          {
-            if (s_platformMutex != NULL)
-            {
-              (void)osMutexAcquire(s_platformMutex, osWaitForever);
-            }
-            usb_handle_command(cmd, data, data_len);
-            if (s_platformMutex != NULL)
-            {
-              (void)osMutexRelease(s_platformMutex);
-            }
-            parse_pos += frame_len;
-          }
-          else
-          {
-            /* 校验和失败时仅滑动 1 字节重同步，防止跳过内嵌有效帧 */
-            parse_pos++;
-          }
+          continue;
         }
-        else
+
+        /* 与 1ms 控制任务互斥。CDC 发送重试必须放到锁外。 */
+        if (s_platformMutex != NULL && osMutexAcquire(s_platformMutex, osWaitForever) == osOK)
         {
-          parse_pos++;
+          if (usb_consume_disconnect_flag()) g_xyPlatform.HandleUsbDisconnect();
+          if (stream_generation != usb_link_generation())
+          {
+            (void)osMutexRelease(s_platformMutex);
+            parse_pos = stream_len;
+            break;
+          }
+          usb_handle_command(cmd, data, data_len);
+          (void)osMutexRelease(s_platformMutex);
+          usb_flush_response();
         }
       }
 
