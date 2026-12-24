@@ -435,11 +435,6 @@
           <GroupName>Application/User/Drivers</GroupName>
           <Files>
             <File>
-              <FileName>xkey.cpp</FileName>
-              <FileType>8</FileType>
-              <FilePath>.\Drivers\xkey.cpp</FilePath>
-            </File>
-            <File>
               <FileName>xstepper.cpp</FileName>
               <FileType>8</FileType>
               <FilePath>.\Drivers\xstepper.cpp</FilePath>
@@ -463,6 +458,11 @@
               <FileName>xusb.cpp</FileName>
               <FileType>8</FileType>
               <FilePath>.\Drivers\xusb.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>path_request.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>.\Drivers\path_request.cpp</FilePath>
             </File>
           </Files>
         </Group>

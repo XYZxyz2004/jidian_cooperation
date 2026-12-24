@@ -57,16 +57,21 @@ namespace x_linear_module
     void SetPosition(float position);
     void SetTargetPosition(float position);
     void SetTargetPositionWithVelocity(float position, float velocity);
-    void SetTargetVelocity(float velocity);
+    void SetTargetVelocity(float velocity, const int64_t *stop_step = nullptr);
     void SetTargetVelocityHard(float velocity);
     void StopHard(bool disable_driver = false);
 
     float GetPosition(void) const;
+    int64_t StepsForPosition(float position) const;
+    float QuantizedPosition(float position) const;
     float GetVelocity(void) const;
     bool IsLimitMinTriggered(void) const;
     bool IsLimitMaxTriggered(void) const;
 
     void ControlLoop(void);
+
+  private:
+    float PositionFromStep(int64_t steps) const;
   };
 } // namespace x_linear_module
 

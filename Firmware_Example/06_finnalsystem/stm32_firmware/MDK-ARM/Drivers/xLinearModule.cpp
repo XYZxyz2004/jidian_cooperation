@@ -90,9 +90,9 @@ namespace x_linear_module
     this->stepper.SetTargetAngleWithVel(position / this->lead * 360.0f, velocity / this->lead * 360.0f);
   }
 
-  void LinearModule::SetTargetVelocity(float velocity)
+  void LinearModule::SetTargetVelocity(float velocity, const int64_t *stop_step)
   {
-    this->stepper.SetTargetVelocity(velocity / this->lead * 360.0f);
+    this->stepper.SetTargetVelocity(velocity / this->lead * 360.0f, stop_step);
   }
 
   void LinearModule::SetTargetVelocityHard(float velocity)
@@ -111,7 +111,21 @@ namespace x_linear_module
 
   float LinearModule::GetPosition(void) const
   {
-    int64_t steps = this->stepper.GetCurrentStep();
+    return PositionFromStep(this->stepper.GetCurrentStep());
+  }
+
+  int64_t LinearModule::StepsForPosition(float position) const
+  {
+    return this->stepper.AngleToStep(position / this->lead * 360.0f);
+  }
+
+  float LinearModule::QuantizedPosition(float position) const
+  {
+    return PositionFromStep(StepsForPosition(position));
+  }
+
+  float LinearModule::PositionFromStep(int64_t steps) const
+  {
     return (float)((double)steps * (double)this->stepper.step_angle * (double)this->lead /
                    ((double)this->stepper.step_division * 360.0));
   }
